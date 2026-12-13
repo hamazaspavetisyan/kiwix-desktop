@@ -9,6 +9,7 @@
 #include <iostream>
 #include <sstream>
 #ifdef Q_OS_WIN
+    #include <cstdio>
     #include <kiwix/tools.h>
     #include <windows.h>
 #endif
@@ -36,10 +37,48 @@ bool wasAppStartedFromARemoteDrive()
     // Last chance to identify as remote drive
     return GetDriveTypeA(exePath.substr(0, 3).c_str()) == DRIVE_REMOTE;
 }
+
+bool isStdHandleRedirected(DWORD stdHandleId)
+{
+    const HANDLE handle = GetStdHandle(stdHandleId);
+    if (!handle || handle == INVALID_HANDLE_VALUE)
+        return false;
+    // A Windows GUI-subsystem process starts with unbound standard handles
+    // unless the caller redirected them (e.g. to a file, pipe, or device),
+    // so any valid handle with a known file type is already redirected.
+    return GetFileType(handle) != FILE_TYPE_UNKNOWN;
+}
+
+bool attachParentConsole()
+{
+    const bool stdoutRedirected = isStdHandleRedirected(STD_OUTPUT_HANDLE);
+    const bool stderrRedirected = isStdHandleRedirected(STD_ERROR_HANDLE);
+    if (!AttachConsole(ATTACH_PARENT_PROCESS))
+        return false;
+
+    if (!stdoutRedirected) {
+        FILE* out = nullptr;
+        if (freopen_s(&out, "CONOUT$", "w", stdout) == 0)
+            std::cout.clear();
+        else
+            OutputDebugStringA("kiwix-desktop: failed to reopen stdout to CONOUT$\n");
+    }
+    if (!stderrRedirected) {
+        FILE* err = nullptr;
+        if (freopen_s(&err, "CONOUT$", "w", stderr) == 0)
+            std::cerr.clear();
+        else
+            OutputDebugStringA("kiwix-desktop: failed to reopen stderr to CONOUT$\n");
+    }
+    return true;
+}
 #endif
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_WIN
+    const bool parentConsoleAttached = attachParentConsole();
+#endif
     qputenv("QT_ACCESSIBILITY", QByteArray("1"));
 #ifdef Q_OS_LINUX
     qputenv("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", QByteArray("1"));
@@ -110,6 +149,16 @@ int main(int argc, char *argv[])
     parser.addVersionOption();
 
     parser.process(a);
+#ifdef Q_OS_WIN
+    if (parentConsoleAttached) {
+        // The parent console was only needed for --help/--version/parse errors,
+        // which exit inside process(). Detach so closing the terminal or pressing
+        // Ctrl+C does not kill the GUI app and Qt logs do not pollute the prompt.
+        // Note: Qt 6 decides its logging target once on first log, so subsequent
+        // log lines may be discarded rather than routed to OutputDebugString.
+        FreeConsole();
+    }
+#endif
     auto positionalArguments = parser.positionalArguments();
     if (a.isRunning()) {
         for (QString zimfile : positionalArguments) {
