@@ -36,7 +36,10 @@ namespace
 {
 
 const char ACTIVATION_TOKEN_ENV_VAR[] = "XDG_ACTIVATION_TOKEN";
-const QString ACTIVATION_TOKEN_MESSAGE_PREFIX = "xdg-activation-token:";
+
+// Other messages are file paths. A path can't contain a null character, so
+// starting with it guarantees that a path is never mistaken for a token.
+const QString ACTIVATION_TOKEN_MESSAGE_PREFIX = QStringLiteral("\0xdg-activation-token:");
 
 } // unnamed namespace
 
