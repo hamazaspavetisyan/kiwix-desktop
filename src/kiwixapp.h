@@ -112,6 +112,7 @@ public:
     double getSavedTtsSpeed(const QString& langName) const;
     QString getPrevSaveDir() const;
     void restoreTabs();
+    void openInRunningInstance(const QStringList& zimFiles);
     void setupDirectoryMonitoring();
 
     /**
@@ -138,6 +139,9 @@ public slots:
 protected:
     void createActions();
     void postInit();
+
+private:
+    void useActivationToken(const QString& token);
 
 private:
     QTranslator m_qtTranslator, m_appTranslator;

@@ -112,9 +112,12 @@ int main(int argc, char *argv[])
     parser.process(a);
     auto positionalArguments = parser.positionalArguments();
     if (a.isRunning()) {
-        for (QString zimfile : positionalArguments) {
-            a.sendMessage(zimfile);
-        }
+#ifdef Q_OS_WIN
+        // Only the application just started by the user (i.e. this one) can
+        // let the running instance bring its window to the foreground.
+        AllowSetForegroundWindow(ASFW_ANY);
+#endif
+        a.openInRunningInstance(positionalArguments);
         return 0;
     }
     a.init();
