@@ -45,6 +45,9 @@ public:
     bool isBeingDownloadedByUs(QString path) const;
     void updateBookBeingDownloaded(const QString& bookId, const QString& bookPath);
     std::string getBookFilePath(const QString& bookId) const;
+    // Whether the book has been entered into the library because of a download
+    // that hasn't been completed yet
+    bool isBookBeingDownloaded(const QString& bookId) const;
     // Id of the download of the book (empty if the book isn't being downloaded)
     std::string getBookDownloadId(const QString& bookId) const;
     // An empty downloadId means that the book isn't being downloaded anymore

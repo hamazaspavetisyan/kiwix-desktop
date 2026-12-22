@@ -26,11 +26,6 @@ std::string toHexString(lt::sha1_hash const& s)
 	return ret.str();
 }
 
-bool isLibtorrentDownloadId(const std::string& downloadId)
-{
-    return downloadId.substr(0, LTPREFIX.size()) == LTPREFIX;
-}
-
 std::string getDirPath(const std::string& path)
 {
     QFileInfo f(QString::fromStdString(path));
@@ -98,11 +93,24 @@ QString DownloadState::getDownloadSpeed() const
     return timeSinceLastUpdate() > 2.0 ? "---" : downloadSpeed;
 }
 
+std::shared_ptr<DownloadState> DownloadState::createRestored()
+{
+    const auto d = std::make_shared<DownloadState>(PAUSED);
+    d->restored = true;
+    return d;
+}
+
+void DownloadState::resumptionFailed()
+{
+    status = PAUSED;
+    lastUpdated = std::chrono::steady_clock::now();
+}
+
 void DownloadState::changeState(Action action)
 {
     const auto oldStatus = status;
     if ( action == START ) {
-        assert(status == NEWBORN);
+        assert(status == NEWBORN || status == RESUME_REQUESTED);
         status = UNKNOWN;
     } else if ( action == PAUSE ) {
         if ( status == DOWNLOADING ) {
@@ -219,23 +227,22 @@ lt::add_torrent_params makeLibtorrentParams(const kiwix::Book& book)
 
 } // unnamed namespace
 
-std::shared_ptr<DownloadState> DownloadManager::restoreDownload(const kiwix::Book& b, const std::string& downloadId)
+std::shared_ptr<DownloadState> DownloadManager::restoreDownload(const kiwix::Book& b)
 {
-    const auto d = std::make_shared<DownloadState>(DownloadState::PAUSED);
+    const auto d = DownloadState::createRestored();
 
-    // A download that cannot be restored is left without a torrent handle.
-    // It is then reported as disappeared by the download updater thread.
-    if ( isLibtorrentDownloadId(downloadId) ) {
-        try {
-            const auto p = makeLibtorrentParams(b);
-            const auto th = m_libtorrentSession.add_torrent(p);
-            th.force_recheck();
-            th.pause();
-            d->torrentHandle = th;
-        } catch ( const std::exception& e ) {
-            std::cerr << "Failed to restore the download of book "
-                      << b.getId() << ": " << e.what() << std::endl;
-        }
+    // If the torrent file is missing or damaged the download is left without
+    // a torrent handle. The torrent file is then downloaded again when the
+    // user resumes the download.
+    try {
+        const auto p = makeLibtorrentParams(b);
+        const auto th = m_libtorrentSession.add_torrent(p);
+        th.force_recheck();
+        th.pause();
+        d->torrentHandle = th;
+    } catch ( const std::exception& e ) {
+        std::cerr << "Failed to restore the download of book "
+                  << b.getId() << ": " << e.what() << std::endl;
     }
 
     return d;
@@ -244,11 +251,9 @@ std::shared_ptr<DownloadState> DownloadManager::restoreDownload(const kiwix::Boo
 void DownloadManager::restoreDownloads()
 {
     for ( const auto& bookId : mp_library->getBookIds() ) {
-        const auto downloadId = mp_library->getBookDownloadId(bookId);
-        if ( ! downloadId.empty() ) {
+        if ( mp_library->isBookBeingDownloaded(bookId) ) {
             const kiwix::Book& book = mp_library->getBookById(bookId);
-            const auto newDownload = restoreDownload(book, downloadId);
-            m_downloads.set(bookId, newDownload);
+            m_downloads.set(bookId, restoreDownload(book));
         }
     }
 }
@@ -260,7 +265,8 @@ void DownloadManager::updateDownload(QString bookId)
     try {
         downloadInfo = getDownloadInfo(bookId);
     } catch ( ... ) {
-        emit downloadDisappeared(bookId);
+        // Either the download is not known to libtorrent (because it couldn't
+        // be restored) or it has just been cancelled
         return;
     }
 
@@ -411,11 +417,21 @@ void DownloadManager::addRequest(Action action, QString bookId)
     }
 }
 
-// The pause, resume and cancel actions are no-ops if the download state has
-// no valid torrent handle. This happens when the completion of the download
-// has been detected (and its state removed) before the action was handled
-// (e.g. triggered through a context menu that stayed open for a long time),
-// or when the download could not be restored at startup.
+void DownloadManager::handleStartFailure(QString bookId)
+{
+    const auto ds = getDownloadState(bookId);
+    if ( ds && ds->isRestored() ) {
+        ds->resumptionFailed();
+        emit downloadStateChanged(bookId);
+    } else {
+        addRequest(DownloadState::CANCEL, bookId);
+    }
+}
+
+// The pause, resume and cancel actions are no-ops if there is no download
+// state. This happens when the completion of the download has been detected
+// (and its state removed) before the action was handled (e.g. triggered
+// through a context menu that stayed open for a long time).
 
 void DownloadManager::pauseDownload(const QString& bookId)
 {
@@ -429,8 +445,12 @@ void DownloadManager::pauseDownload(const QString& bookId)
 void DownloadManager::resumeDownload(const QString& bookId)
 {
     const auto ds = getDownloadState(bookId);
-    if ( ds && ds->torrentHandle.is_valid() ) {
-        ds->torrentHandle.resume();
+    if ( ds ) {
+        if ( ds->torrentHandle.is_valid() ) {
+            ds->torrentHandle.resume();
+        } else {
+            emit torrentFileNeeded(bookId);
+        }
     }
 }
 

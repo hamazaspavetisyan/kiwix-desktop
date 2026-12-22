@@ -132,8 +132,11 @@ ContentManager::ContentManager(Library* library)
     connect(this, &DownloadManager::downloadCancelled,
             this, &ContentManager::downloadWasCancelled);
 
-    connect(this, &DownloadManager::downloadDisappeared,
-            this, &ContentManager::downloadDisappeared);
+    connect(this, &DownloadManager::downloadStateChanged,
+            managerModel, &ContentManagerModel::updateDownload);
+
+    connect(this, &DownloadManager::torrentFileNeeded,
+            this, &ContentManager::downloadTorrentFile);
 
     connect(this, &DownloadManager::error, this, &ContentManager::handleError);
 
@@ -397,7 +400,7 @@ ContentManager::BookInfo ContentManager::getBookInfos(QString id, const QStringL
     const kiwix::Book* b = nullptr;
     try {
         b = &mp_library->getBookById(id);
-        if ( ! mp_library->getBookDownloadId(id).empty() ) {
+        if ( mp_library->isBookBeingDownloaded(id) ) {
             // The book is still being downloaded and has been entered into the
             // local library for technical reasons only. Get the book info from
             // the remote library.
@@ -431,9 +434,9 @@ ContentManager::BookState ContentManager::getBookState(QString bookId)
 
     try {
         const kiwix::Book& b = mp_library->getBookById(bookId);
-        return mp_library->getBookDownloadId(bookId).empty()
-             ? getStateOfLocalBook(b)
-             : BookState::ERROR_MISSING_ZIM_FILE;
+        return mp_library->isBookBeingDownloaded(bookId)
+             ? BookState::ERROR_MISSING_ZIM_FILE
+             : getStateOfLocalBook(b);
     } catch (...) {}
 
     try {
@@ -499,36 +502,6 @@ void ContentManager::removeDownload(QString bookId)
     managerModel->setDownloadState(bookId, nullptr);
 }
 
-void ContentManager::downloadDisappeared(QString bookId)
-{
-    removeDownload(bookId);
-    try {
-        mp_library->getBookById(bookId);
-    } catch ( const std::out_of_range& ) {
-        // If the download has disappeared as a result of some
-        // obscure chain of events, the book may have disappeared too.
-        return;
-    }
-
-    if (mp_library->getBookDownloadId(bookId).empty()) {
-        return;
-    }
-
-    const std::string bookPath = mp_library->getBookFilePath(bookId);
-    if (!eraseDownloadFilesFromComputer(bookPath)) {
-        std::cerr << "Keeping library entry for disappeared download '"
-                  << bookId.toStdString()
-                  << "' so cleanup of '" << bookPath
-                  << "' can be retried later." << std::endl;
-        emit(mp_library->booksChanged());
-        return;
-    }
-
-    mp_library->removeBookFromLibraryById(bookId);
-    mp_library->save();
-    emit(mp_library->booksChanged());
-}
-
 void ContentManager::downloadCompleted(QString bookId, QString path)
 {
     removeDownload(bookId);
@@ -587,6 +560,12 @@ void ContentManager::downloadBook(const QString &id)
     const auto downloadState = DownloadManager::getDownloadState(id);
     managerModel->setDownloadState(id, downloadState);
 
+    downloadTorrentFile(id);
+}
+
+void ContentManager::downloadTorrentFile(QString id)
+{
+    const kiwix::Book book = getRemoteOrLocalBook(id);
     const auto url = book.getUrl(kiwix::Book::AcquisitionLinkKind::BITTORRENT);
     qInfo() << "Getting torrent file " << QString::fromStdString(url) << " ...";
     m_torrentFileDownloader.addDownload(QString::fromStdString(url), id);
@@ -596,21 +575,33 @@ void ContentManager::torrentFileDownloadComplete(QString id,
                                                  QString url,
                                                  QByteArray torrentFileData)
 {
+    const auto ds = getDownloadState(id);
+    if ( !ds || !ds->isWaitingToBeStarted() ) {
+        // The download was cancelled or the file was requested repeatedly
+        return;
+    }
+
     try {
         const auto torrentFilePath = DownloadManager::getTorrentFilePath(id);
         saveTorrentFile(torrentFilePath, torrentFileData);
         qInfo() << "Obtained torrent file " << url;
         DownloadManager::addRequest(DownloadState::START, id);
     } catch (const KiwixAppError& err) {
-        DownloadManager::addRequest(DownloadState::CANCEL, id);
+        DownloadManager::handleStartFailure(id);
         emit error(err.summary(), err.details());
     }
 }
 
 void ContentManager::torrentFileDownloadFailed(QString id, QString url)
 {
+    const auto ds = getDownloadState(id);
+    if ( !ds || !ds->isWaitingToBeStarted() ) {
+        // The download was cancelled or the file was requested repeatedly
+        return;
+    }
+
     qInfo() << "Failed to obtain torrent file " << url;
-    DownloadManager::addRequest(DownloadState::CANCEL, id);
+    DownloadManager::handleStartFailure(id);
 
     auto errorText = gt("failed-to-fetch-torrent-file");
     errorText = errorText.replace("{{URL}}", url);
@@ -626,7 +617,9 @@ void ContentManager::startDownload(QString id)
     try {
         downloadId = DownloadManager::startDownload(book);
     } catch ( const KiwixAppError& err ) {
-        DownloadManager::addRequest(DownloadState::CANCEL, id);
+        QMetaObject::invokeMethod(this, [=]() {
+            DownloadManager::handleStartFailure(id);
+        }, Qt::QueuedConnection);
         emit error(err.summary(), err.details());
         return;
     }
@@ -684,47 +677,6 @@ void ContentManager::eraseBookFilesFromComputer(const std::string& bookPath, boo
 #endif
         dir.remove(file); // moveToTrash will always be false here, no check required.
     }
-}
-
-bool ContentManager::eraseDownloadFilesFromComputer(const std::string& bookPath)
-{
-    if (bookPath.empty() || kiwix::getLastPathElement(bookPath).empty()) {
-        std::cerr << MSG_FOR_PREVENTED_RMSTAR_OPERATION << std::endl;
-        return false;
-    }
-
-    const QString basePath = QString::fromStdString(bookPath);
-    QStringList candidateFiles = {
-        basePath,
-        basePath + ".aria2"
-    };
-    if (!basePath.endsWith(".meta4")) {
-        candidateFiles.append(basePath + ".meta4");
-        candidateFiles.append(basePath + ".meta4.aria2");
-    }
-
-    bool allRemoved = true;
-    for (const QString& filePath : candidateFiles) {
-        const QFileInfo info(filePath);
-        if (!info.exists() && !info.isSymLink()) {
-            continue;
-        }
-        if (info.isDir() && !info.isSymLink()) {
-            std::cerr << "Refusing to remove directory while cleaning up download: '"
-                      << filePath.toStdString() << "'" << std::endl;
-            allRemoved = false;
-            continue;
-        }
-        QFile file(filePath);
-        if (!file.remove() && (QFileInfo::exists(filePath) || QFileInfo(filePath).isSymLink())) {
-            std::cerr << "Failed to remove incomplete download file '"
-                      << filePath.toStdString() << "': "
-                      << file.errorString().toStdString() << std::endl;
-            allRemoved = false;
-        }
-    }
-
-    return allRemoved;
 }
 
 QString formatText(QString text)

@@ -150,11 +150,19 @@ std::string dropSuffix(const std::string& str, const std::string& suffix)
 
 std::string Library::getBookFilePath(const QString& bookId) const
 {
-    const auto& book = getBookById(bookId);
-    const std::string bookPath = book.getPath();
-    return getBookDownloadId(bookId).empty()
-         ? bookPath
-         : dropSuffix(bookPath, BEINGDOWNLOADEDSUFFIX);
+    return dropSuffix(getBookById(bookId).getPath(), BEINGDOWNLOADEDSUFFIX);
+}
+
+bool Library::isBookBeingDownloaded(const QString& bookId) const
+{
+    // The download id alone is not enough: it is assigned only after the
+    // download has really started, and it is stored separately from the book.
+    // Hence it may be missing if the application was terminated abnormally.
+    if ( !getBookDownloadId(bookId).empty() )
+        return true;
+
+    const auto path = QString::fromStdString(getBookById(bookId).getPath());
+    return path.endsWith(BEINGDOWNLOADEDSUFFIX);
 }
 
 void Library::addBookBeingDownloaded(const kiwix::Book& book, QString downloadDir)

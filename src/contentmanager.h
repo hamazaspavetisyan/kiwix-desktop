@@ -151,7 +151,6 @@ private: // functions
     // reallyEraseBook() doesn't ask for confirmation (unlike eraseBook())
     void reallyEraseBook(const QString& id, bool moveToTrash);
     void eraseBookFilesFromComputer(const std::string& bookPath, bool moveToTrash);
-    bool eraseDownloadFilesFromComputer(const std::string& bookPath);
     void updateModel();
     void setCategories();
     void setLanguages();
@@ -173,12 +172,12 @@ private: // functions
     QString getRemoteLibraryUrl() const;
 
     void startDownload(QString bookId) override;
+    void downloadTorrentFile(QString bookId);
     void torrentFileDownloadComplete(QString bookId,
                                      QString url,
                                      QByteArray torrentFileData);
     void torrentFileDownloadFailed(QString id, QString url);
     void removeDownload(QString bookId);
-    void downloadDisappeared(QString bookId);
     void downloadCompleted(QString bookId, QString path);
 
 private: // data
