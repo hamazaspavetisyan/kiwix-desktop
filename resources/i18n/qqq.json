@@ -202,5 +202,6 @@
 	"theme": "Label for the theme selection setting.",
 	"theme-system": "Option for following the system theme.",
 	"theme-light": "Option for using the light theme.",
-	"theme-dark": "Option for using the dark theme."
+	"theme-dark": "Option for using the dark theme.",
+	"download-failed-text": "Error message shown when a download fails, e.g. because the disk is full. {{ZIM}} is replaced with the title of the book and {{ERROR}} with the reason of the failure (usually provided by the operating system)."
 }

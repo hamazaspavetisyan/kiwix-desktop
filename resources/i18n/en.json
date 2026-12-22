@@ -199,5 +199,6 @@
     "theme": "Theme",
     "theme-system": "System",
     "theme-light": "Light",
-    "theme-dark": "Dark"
+    "theme-dark": "Dark",
+    "download-failed-text": "The download of {{ZIM}} was paused because of an error:\n{{ERROR}}\n\nResume the download to try again."
 }
