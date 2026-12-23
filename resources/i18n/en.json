@@ -201,5 +201,6 @@
     "theme-light": "Light",
     "theme-dark": "Dark",
     "catalog-error-text": "The list of online files couldn't be loaded.\n{{ERROR}}",
+    "invalid-catalog": "The received catalog is invalid.",
     "retry": "Retry"
 }
