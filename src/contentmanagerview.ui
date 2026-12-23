@@ -125,6 +125,9 @@
          </property>
         </widget>
        </item>
+       <item alignment="Qt::AlignHCenter">
+        <widget class="QPushButton" name="retryButton"/>
+       </item>
        <item>
         <spacer name="errorBottomSpacer">
          <property name="orientation">

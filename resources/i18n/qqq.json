@@ -203,5 +203,6 @@
 	"theme-system": "Option for following the system theme.",
 	"theme-light": "Option for using the light theme.",
 	"theme-dark": "Option for using the dark theme.",
-	"catalog-error-text": "Shown instead of the list of online files if the online catalog can't be loaded. <code><nowiki>{{ERROR}}</nowiki></code> is replaced with the technical reason of the failure."
+	"catalog-error-text": "Shown instead of the list of online files if the online catalog can't be loaded. <code><nowiki>{{ERROR}}</nowiki></code> is replaced with the technical reason of the failure.",
+	"retry": "Label of the button that tries to load the online catalog again.\n{{Identical|Retry}}"
 }
