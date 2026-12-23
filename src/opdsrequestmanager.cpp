@@ -24,8 +24,14 @@ int OpdsRequestManager::getCatalogPort()
          : 443;
 }
 
-void OpdsRequestManager::doUpdate(const QString& currentLanguage, const QString& categoryFilter)
+void OpdsRequestManager::doUpdate(int updateId, const QString& currentLanguage, const QString& categoryFilter)
 {
+    // The result of the previous update (if any) is no longer needed.
+    // Note that abort() results in requestFailed() with the id of that update.
+    if (mp_contentReply) {
+        mp_contentReply->abort();
+    }
+
     QUrlQuery query;
 
     // Service worker ZIM files are not (yet) supported
@@ -46,8 +52,9 @@ void OpdsRequestManager::doUpdate(const QString& currentLanguage, const QString&
 
     auto mp_reply = opdsResponseFromPath("/catalog/v3/entries", query);
     connect(mp_reply, &QNetworkReply::finished, this, [=]() {
-        receiveContent(mp_reply);
+        receiveContent(updateId, mp_reply);
     });
+    mp_contentReply = mp_reply;
 }
 
 QNetworkReply* OpdsRequestManager::opdsResponseFromPath(const QString &path, const QUrlQuery &query)
@@ -103,14 +110,14 @@ void OpdsRequestManager::receiveCategories(QNetworkReply *mp_reply)
     emit(categoriesReceived(replyContent(mp_reply)));
 }
 
-void OpdsRequestManager::receiveContent(QNetworkReply *mp_reply)
+void OpdsRequestManager::receiveContent(int updateId, QNetworkReply *mp_reply)
 {
     if (mp_reply->error() != QNetworkReply::NoError) {
         const auto errorText = mp_reply->errorString();
         mp_reply->deleteLater();
-        emit(requestFailed(errorText));
+        emit(requestFailed(updateId, errorText));
         return;
     }
-    emit(requestReceived(replyContent(mp_reply)));
+    emit(requestReceived(updateId, replyContent(mp_reply)));
 }
 
