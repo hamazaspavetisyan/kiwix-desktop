@@ -105,6 +105,12 @@ void OpdsRequestManager::receiveCategories(QNetworkReply *mp_reply)
 
 void OpdsRequestManager::receiveContent(QNetworkReply *mp_reply)
 {
+    if (mp_reply->error() != QNetworkReply::NoError) {
+        const auto errorText = mp_reply->errorString();
+        mp_reply->deleteLater();
+        emit(requestFailed(errorText));
+        return;
+    }
     emit(requestReceived(replyContent(mp_reply)));
 }
 

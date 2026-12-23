@@ -202,5 +202,6 @@
 	"theme": "Label for the theme selection setting.",
 	"theme-system": "Option for following the system theme.",
 	"theme-light": "Option for using the light theme.",
-	"theme-dark": "Option for using the dark theme."
+	"theme-dark": "Option for using the dark theme.",
+	"catalog-error-text": "Shown instead of the list of online files if the online catalog can't be loaded. <code><nowiki>{{ERROR}}</nowiki></code> is replaced with the technical reason of the failure."
 }
