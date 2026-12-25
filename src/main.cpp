@@ -72,11 +72,26 @@ bool attachParentConsole()
     }
     return true;
 }
+
+void detachParentConsole(bool stdoutRedirected, bool stderrRedirected)
+{
+    // The streams reopened by attachParentConsole() hold handles to the console,
+    // which would keep the terminal window open after the user closes it.
+    FILE* stream = nullptr;
+    if (!stdoutRedirected)
+        freopen_s(&stream, "NUL", "w", stdout);
+    if (!stderrRedirected)
+        freopen_s(&stream, "NUL", "w", stderr);
+    FreeConsole();
+}
 #endif
 
 int main(int argc, char *argv[])
 {
 #ifdef Q_OS_WIN
+    // Must be checked before attaching, which sets the standard handles.
+    const bool stdoutRedirected = isStdHandleRedirected(STD_OUTPUT_HANDLE);
+    const bool stderrRedirected = isStdHandleRedirected(STD_ERROR_HANDLE);
     const bool parentConsoleAttached = attachParentConsole();
 #endif
     qputenv("QT_ACCESSIBILITY", QByteArray("1"));
@@ -156,7 +171,7 @@ int main(int argc, char *argv[])
         // Ctrl+C does not kill the GUI app and Qt logs do not pollute the prompt.
         // Note: Qt 6 decides its logging target once on first log, so subsequent
         // log lines may be discarded rather than routed to OutputDebugString.
-        FreeConsole();
+        detachParentConsole(stdoutRedirected, stderrRedirected);
     }
 #endif
     auto positionalArguments = parser.positionalArguments();
