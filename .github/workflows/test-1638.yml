@@ -1,0 +1,100 @@
+# Temporary: runs kiwix-desktop.exe in real Windows consoles to test PR 1638.
+name: Test PR 1638 on Windows
+
+on:
+  push:
+    branches: [test-1638-windows-console]
+
+permissions:
+  contents: read
+
+jobs:
+  console:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: main
+            ref: 9929314b244082145869bc857befbc7472458a9a
+          - name: pr1638
+            ref: be0c023e820195a601beb4e3e1ee14f238b2fd31
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+    - name: Checkout tested code
+      uses: actions/checkout@v6
+      with:
+        repository: kiwix/kiwix-desktop
+        ref: ${{ matrix.ref }}
+        path: src
+
+    - name: Checkout test script
+      uses: actions/checkout@v6
+      with:
+        path: tools
+
+    - name: Setup python 3.14
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.14'
+
+    - name: Install packages
+      run: |
+        choco.exe install pkgconfiglite
+        pip install psutil pillow
+
+    - name: Install QT
+      uses: jurplel/install-qt-action@v4
+      with:
+        version: 6.8.3
+        modules: "qtwebengine qtwebchannel qtpositioning"
+        setup-python: false
+
+    - name: Setup MSVC compiler
+      uses: bus1/cabuild/action/msdevshell@v1
+      with:
+        architecture: x64
+
+    - name: Install dependencies
+      uses: kiwix/kiwix-build/actions/dl_deps_archive@main
+      with:
+        target_platform: win-x86_64-mixed
+
+    - name: Compile
+      shell: cmd
+      working-directory: src
+      run: |
+        set PKG_CONFIG_PATH=%GITHUB_WORKSPACE%\BUILD_win-amd64\INSTALL\lib\pkgconfig
+        qmake PREFIX=%GITHUB_WORKSPACE%\BUILD_win-amd64\INSTALL || exit /b 1
+        nmake release-all
+
+    - name: Assemble the application
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory app | Out-Null
+        Copy-Item src\release\kiwix-desktop.exe app
+        Copy-Item BUILD_win-amd64\INSTALL\bin\*.dll app
+        Copy-Item "C:\Program Files\OpenSSL\bin\*.dll" app -ErrorAction Continue
+        windeployqt --release --compiler-runtime app\kiwix-desktop.exe
+        if ($LASTEXITCODE) { exit 1 }
+        dumpbin /headers app\kiwix-desktop.exe | Select-String subsystem
+
+    - name: Upload the application
+      uses: actions/upload-artifact@v4
+      with:
+        name: app-${{ matrix.name }}
+        path: app
+
+    - name: Test in real consoles
+      # On main the checks are expected to fail: that is the bug being fixed.
+      continue-on-error: ${{ matrix.name == 'main' }}
+      shell: pwsh
+      run: python tools\wintest\run.py app results
+
+    - name: Upload results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: results-${{ matrix.name }}
+        path: results
