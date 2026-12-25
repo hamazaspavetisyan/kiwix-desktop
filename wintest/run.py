@@ -1,6 +1,6 @@
 """Run kiwix-desktop.exe in real Windows consoles and check what the user sees.
 
-run.py APPDIR RESULTS          outer driver
+run.py APPDIR RESULTS PART     outer driver, PART is cmd, powershell or none
 run.py --inner SHELL APPDIR RESULTS   runs inside a new conhost window, shares
                                it with an interactive shell, types commands into
                                it and reads the text back from the screen buffer
@@ -281,42 +281,7 @@ def inner(shell, appdir, results):
     (results / f"{shell}-hwnd.txt").write_text(str(k32.GetConsoleWindow()))
 
 
-def outer(appdir, results):
-    results.mkdir(exist_ok=True)
-    for k in list(os.environ):
-        if k.upper().startswith("QT"):
-            del os.environ[k]
-    kill_app()
-    rep = Report(results / "outer.json")
-    me = [sys.executable, os.path.abspath(__file__)]
-
-    for shell in ("cmd", "powershell"):
-        # conhost.exe forces a classic console window of its own.
-        subprocess.Popen(["conhost.exe", *me, "--inner", shell, str(appdir),
-                          str(results)])
-        hwnd_file = results / f"{shell}-hwnd.txt"
-        end = time.time() + 900
-        while not hwnd_file.exists() and time.time() < end:
-            if (results / f"{shell}-error.txt").exists():
-                break
-            time.sleep(1)
-        if not hwnd_file.exists():
-            err = results / f"{shell}-error.txt"
-            rep.add(f"{shell}: test session completed", False,
-                    err.read_text() if err.exists() else "timeout")
-            kill_app()
-            continue
-        time.sleep(1)
-        hwnd = int(hwnd_file.read_text())
-        u32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE: the window's X button
-        time.sleep(12)
-        closed = not u32.IsWindow(hwnd)
-        shot(results / f"{shell}-terminal-closed.png")
-        rep.add(f"{shell}: app survives closing the terminal",
-                closed and app_pids(),
-                f"terminal closed: {closed}, app: {sorted(app_pids())}")
-        kill_app()
-
+def no_terminal(appdir, results, rep, me):
     def launch(*args):
         subprocess.Popen([*me, "--launch", str(appdir / EXE), *args],
                          creationflags=0x8)  # DETACHED_PROCESS
@@ -341,6 +306,56 @@ def outer(appdir, results):
     rep.add("no terminal: --help still shows Qt's message box",
             "Usage:" in text, text)
     kill_app()
+
+
+def outer(appdir, results, part):
+    results.mkdir(exist_ok=True)
+    for k in list(os.environ):
+        if k.upper().startswith("QT"):
+            del os.environ[k]
+    kill_app()
+    rep = Report(results / "outer.json")
+    me = [sys.executable, os.path.abspath(__file__)]
+
+    for shell in ("cmd", "powershell"):
+        if shell != part:
+            continue
+        # conhost.exe forces a classic console window of its own.
+        subprocess.Popen(["conhost.exe", *me, "--inner", shell, str(appdir),
+                          str(results)])
+        hwnd_file = results / f"{shell}-hwnd.txt"
+        end = time.time() + 900
+        while not hwnd_file.exists() and time.time() < end:
+            if (results / f"{shell}-error.txt").exists():
+                break
+            time.sleep(1)
+        if not hwnd_file.exists():
+            err = results / f"{shell}-error.txt"
+            rep.add(f"{shell}: test session completed", False,
+                    err.read_text() if err.exists() else "timeout")
+            kill_app()
+            continue
+        time.sleep(1)
+        hwnd = int(hwnd_file.read_text())
+        u32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE: the window's X button
+        start = time.time()
+        while u32.IsWindow(hwnd) and time.time() - start < 45:
+            time.sleep(0.2)
+        took = time.time() - start
+        closed = not u32.IsWindow(hwnd)
+        time.sleep(3)
+        shot(results / f"{shell}-terminal-closed.png")
+        rep.add(f"{shell}: app survives closing the terminal",
+                closed and app_pids(),
+                f"terminal closed: {closed} after {took:.1f} s, "
+                f"app: {sorted(app_pids())}")
+        kill_app()
+        time.sleep(3)
+        rep.add(f"{shell}: terminal is gone once the app has exited",
+                not u32.IsWindow(hwnd))
+
+    if part == "none":
+        no_terminal(appdir, results, rep, me)
 
     items = []
     for name in ("cmd", "powershell", "outer"):
@@ -371,4 +386,5 @@ if __name__ == "__main__":
         except BaseException:
             (res / f"{sys.argv[2]}-error.txt").write_text(traceback.format_exc())
     else:
-        sys.exit(outer(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()))
+        sys.exit(outer(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(),
+                       sys.argv[3]))

@@ -7,32 +7,17 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  console:
-    name: ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: main
-            ref: 9929314b244082145869bc857befbc7472458a9a
-          - name: pr1638
-            ref: be0c023e820195a601beb4e3e1ee14f238b2fd31
+  build:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
-    - name: Checkout tested code
+    - name: Checkout code
       uses: actions/checkout@v6
       with:
-        repository: kiwix/kiwix-desktop
-        ref: ${{ matrix.ref }}
         path: src
-
-    - name: Checkout test script
-      uses: actions/checkout@v6
-      with:
-        path: tools
 
     - name: Setup python 3.14
       uses: actions/setup-python@v6
@@ -40,10 +25,7 @@ jobs:
         python-version: '3.14'
 
     - name: Install packages
-      run: |
-        choco.exe install pkgconfiglite
-        pip install psutil pillow
-
+      run: choco.exe install pkgconfiglite
     - name: Install QT
       uses: jurplel/install-qt-action@v4
       with:
@@ -83,18 +65,42 @@ jobs:
     - name: Upload the application
       uses: actions/upload-artifact@v4
       with:
-        name: app-${{ matrix.name }}
+        name: app-fix
         path: app
 
+  test:
+    # The unchanged PR is tested again with the build of the previous run.
+    name: ${{ matrix.app }} ${{ matrix.part }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [fix, pr1638]
+        part: [cmd, powershell, none]
+        exclude:
+          - {app: pr1638, part: none}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        path: tools
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.14'
+    - run: pip install psutil pillow
+    - uses: actions/download-artifact@v4
+      with:
+        name: app-${{ matrix.app }}
+        path: app
+        run-id: ${{ matrix.app == 'fix' && github.run_id || '51767515216' }}
+        github-token: ${{ github.token }}
     - name: Test in real consoles
-      # On main the checks are expected to fail: that is the bug being fixed.
-      continue-on-error: ${{ matrix.name == 'main' }}
       shell: pwsh
-      run: python tools\wintest\run.py app results
-
+      run: python tools\wintest\run.py app results ${{ matrix.part }}
     - name: Upload results
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: results-${{ matrix.name }}
+        name: results-${{ matrix.app }}-${{ matrix.part }}
         path: results
